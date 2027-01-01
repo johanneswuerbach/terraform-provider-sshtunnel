@@ -101,6 +101,44 @@ func TestPortForwardClosesConnections(t *testing.T) {
 	}
 }
 
+// TestPortForwardLocalHost checks that the tunnel is only reachable from this
+// machine unless another address is requested.
+func TestPortForwardLocalHost(t *testing.T) {
+	srv := setupTestServer(t, testServerOpts{})
+
+	for localHost, want := range map[string]string{
+		"":          "127.0.0.1",
+		"127.0.0.1": "127.0.0.1",
+		"0.0.0.0":   "0.0.0.0",
+	} {
+		t.Run(localHost, func(t *testing.T) {
+			listener, err := portforward.New(context.Background(), srv.client, &portforward.Config{
+				LocalHost:  localHost,
+				RemoteAddr: srv.remoteAddr,
+			})
+			if err != nil {
+				t.Fatalf("Failed to create port forward: %v", err)
+			}
+			defer listener.Close()
+
+			tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+			if !ok {
+				t.Fatal("Listener address is not a TCP address")
+			}
+			// Listening on 0.0.0.0 may be reported as its IPv6 equivalent.
+			if want == "0.0.0.0" {
+				if !tcpAddr.IP.IsUnspecified() {
+					t.Errorf("got listen address %s, want all interfaces", tcpAddr.IP)
+				}
+				return
+			}
+			if got := tcpAddr.IP.String(); got != want {
+				t.Errorf("got listen address %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // dialTunnel starts a port forward against srv and returns a connection to it.
 func dialTunnel(t *testing.T, srv *testServer, config *portforward.Config) net.Conn {
 	t.Helper()

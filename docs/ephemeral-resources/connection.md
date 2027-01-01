@@ -148,7 +148,8 @@ Required:
 
 Optional:
 
-- `local_port` (Number) Local port to listen on, on all network interfaces. A random free port is used and returned if not set
+- `local_host` (String) Local address to listen on. Defaults to `127.0.0.1`, which only allows connections from the machine running Terraform. Use `0.0.0.0` to listen on all network interfaces, e.g. to use the tunnel from a container. Anyone who can reach the address can use the tunnel
+- `local_port` (Number) Local port to listen on. A random free port is used and returned if not set
 - `retry_attempts` (Number) Number of additional attempts to connect to the remote host if the first one fails. Defaults to `0`
 - `retry_delay` (String) Delay between attempts as a [Go duration](https://pkg.go.dev/time#ParseDuration), e.g. `5s`. Defaults to no delay
 
@@ -163,6 +164,7 @@ Required:
 
 Optional:
 
-- `local_port` (Number) Local port to listen on, on all network interfaces. A random free port is used and returned if not set
+- `local_host` (String) Local address to listen on. Defaults to `127.0.0.1`, which only allows connections from the machine running Terraform. Use `0.0.0.0` to listen on all network interfaces, e.g. to use the tunnel from a container. Anyone who can reach the address can use the tunnel
+- `local_port` (Number) Local port to listen on. A random free port is used and returned if not set
 - `retry_attempts` (Number) Number of additional attempts to connect to the remote host if the first one fails. Defaults to `0`
 - `retry_delay` (String) Delay between attempts as a [Go duration](https://pkg.go.dev/time#ParseDuration), e.g. `5s`. Defaults to no delay

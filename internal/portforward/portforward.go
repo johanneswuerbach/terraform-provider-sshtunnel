@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -13,10 +14,14 @@ import (
 )
 
 const (
-	defaultListenHost = "0.0.0.0"
+	// defaultListenHost keeps the tunnel private to this machine, as anyone able
+	// to reach the listener can use it without authenticating.
+	defaultListenHost = "127.0.0.1"
 )
 
 type Config struct {
+	// LocalHost is the address to listen on, defaults to defaultListenHost.
+	LocalHost     string
 	LocalPort     *int32
 	RemoteAddr    string
 	RetryDelay    time.Duration
@@ -31,14 +36,17 @@ type halfCloser interface {
 }
 
 func New(ctx context.Context, conn *ssh.Client, conf *Config) (net.Listener, error) {
-	var listenAddr string
-	if conf.LocalPort != nil {
-		listenAddr = fmt.Sprintf("%s:%d", defaultListenHost, *conf.LocalPort)
-	} else {
-		listenAddr = fmt.Sprintf("%s:0", defaultListenHost)
+	host := conf.LocalHost
+	if host == "" {
+		host = defaultListenHost
 	}
 
-	localListener, err := net.Listen("tcp", listenAddr)
+	port := "0"
+	if conf.LocalPort != nil {
+		port = strconv.Itoa(int(*conf.LocalPort))
+	}
+
+	localListener, err := net.Listen("tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		return nil, fmt.Errorf("net.Listen failed: %v", err)
 	}

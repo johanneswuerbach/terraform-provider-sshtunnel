@@ -152,7 +152,7 @@ func namedForwardGenerateKey(t *testing.T) (ssh.Signer, string) {
 func namedForwardListen(t *testing.T) net.Listener {
 	t.Helper()
 
-	listener, err := net.Listen("tcp", "0.0.0.0:0")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("Failed to listen: %v", err)
 	}
