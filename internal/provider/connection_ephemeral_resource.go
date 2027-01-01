@@ -51,6 +51,7 @@ type ConnectionEphemeralResourceModel struct {
 	Port                 types.Int32                                           `tfsdk:"port"`
 	User                 types.String                                          `tfsdk:"user"`
 	Auth                 ConnectionEphemeralResourceModelAuth                  `tfsdk:"auth"`
+	HostPublicKeys       types.List                                            `tfsdk:"host_public_keys"`
 	LocalPortForwardings []ConnectionEphemeralResourceModelLocalPortForwarding `tfsdk:"local_port_forwardings"`
 }
 
@@ -95,6 +96,14 @@ func (r *ConnectionEphemeralResource) Schema(ctx context.Context, req ephemeral.
 				},
 				Required:  true,
 				Sensitive: true,
+			},
+			"host_public_keys": schema.ListAttribute{
+				MarkdownDescription: "Public keys accepted as the server's host key, in `authorized_keys` format (e.g. `ssh-ed25519 AAAA...`). " +
+					"These are the contents of the `/etc/ssh/ssh_host_*_key.pub` files on the server, or the output of `ssh-keyscan` without the leading host name. " +
+					"The connection is refused unless the server presents one of these keys. " +
+					"**If not set, the server's host key is not verified**, which leaves the connection open to man-in-the-middle attacks, so setting this is recommended.",
+				ElementType: types.StringType,
+				Optional:    true,
 			},
 			"local_port_forwardings": schema.ListNestedAttribute{
 				MarkdownDescription: "Local port forwardings",
@@ -158,6 +167,12 @@ func (r *ConnectionEphemeralResource) ValidateConfig(ctx context.Context, req ep
 		return
 	}
 
+	if !data.HostPublicKeys.IsNull() {
+		// Unknown values are fine here, they are resolved before the resource is opened.
+		_, _, diags := parseHostPublicKeys(data.HostPublicKeys)
+		resp.Diagnostics.Append(diags...)
+	}
+
 	for _, localPortForwarding := range data.LocalPortForwardings {
 		if !localPortForwarding.RetryDelay.IsNull() {
 			if _, err := time.ParseDuration(localPortForwarding.RetryDelay.ValueString()); err != nil {
@@ -172,6 +187,12 @@ func (r *ConnectionEphemeralResource) Open(ctx context.Context, req ephemeral.Op
 
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	hostKeyCallback, hostKeyAlgorithms, diags := hostKeyVerification(data.HostPublicKeys)
+	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -200,7 +221,8 @@ func (r *ConnectionEphemeralResource) Open(ctx context.Context, req ephemeral.Op
 		Auth: []ssh.AuthMethod{
 			ssh.PublicKeys(signer),
 		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback:   hostKeyCallback,
+		HostKeyAlgorithms: hostKeyAlgorithms,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Connection Error", fmt.Sprintf("Unable to connect to host %s, got error: %s", data.Host.ValueString(), err))
