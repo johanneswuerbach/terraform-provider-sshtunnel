@@ -99,8 +99,8 @@ func kiEntryValue(prompt, response any) tftypes.Value {
 	})
 }
 
-// kiValidateConfig runs ValidateConfig with the given auth values and all
-// other attributes unset.
+// kiValidateConfig runs ValidateConfig with the given auth values, no port
+// forwardings and all other attributes unset.
 func kiValidateConfig(t *testing.T, privateKey, keyboardInteractive any) ephemeral.ValidateConfigResponse {
 	t.Helper()
 
@@ -123,6 +123,8 @@ func kiValidateConfig(t *testing.T, privateKey, keyboardInteractive any) ephemer
 		"private_key":          tftypes.NewValue(tftypes.String, privateKey),
 		"keyboard_interactive": tftypes.NewValue(kiListType, keyboardInteractive),
 	})
+
+	values["local_port_forwardings"] = tftypes.NewValue(configType.AttributeTypes["local_port_forwardings"], []tftypes.Value{})
 
 	var resp ephemeral.ValidateConfigResponse
 	r.ValidateConfig(ctx, ephemeral.ValidateConfigRequest{

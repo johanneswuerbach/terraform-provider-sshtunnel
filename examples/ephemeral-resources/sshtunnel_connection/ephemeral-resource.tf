@@ -51,3 +51,33 @@ ephemeral "sshtunnel_connection" "internal_db_mfa" {
     remote_port = 5432
   }]
 }
+
+# Forwardings can also be named, which allows referencing them by name instead of position.
+ephemeral "sshtunnel_connection" "internal_services" {
+  host = "ssh.jump.server"
+  port = 2222
+  user = "jump"
+
+  auth = {
+    private_key = file("jump.key")
+  }
+
+  named_local_port_forwardings = {
+    db = {
+      remote_host = "db.server"
+      remote_port = 5432
+    }
+    cache = {
+      remote_host = "cache.server"
+      remote_port = 6379
+    }
+  }
+}
+
+provider "postgresql" {
+  alias = "named"
+  host  = "localhost"
+  port  = ephemeral.sshtunnel_connection.internal_services.named_local_port_forwardings["db"].local_port
+
+  # ...
+}

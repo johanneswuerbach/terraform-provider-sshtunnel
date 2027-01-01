@@ -9,6 +9,7 @@ connecting to database servers (e.g. AWS RDS) running inside a private network (
 * Configurable retries
 * Server host key verification
 * Public key and keyboard-interactive (password, MFA token) authentication
+* Named port forwardings
 
 ## Next steps
 

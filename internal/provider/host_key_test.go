@@ -275,7 +275,8 @@ func TestConnectionEphemeralResource_ValidateConfig_HostPublicKeys(t *testing.T)
 				"auth": hostKeyObject(t, objectType.AttributeTypes["auth"], map[string]tftypes.Value{
 					"private_key": tftypes.NewValue(tftypes.String, "key"),
 				}),
-				"host_public_keys": tt.keys,
+				"host_public_keys":       tt.keys,
+				"local_port_forwardings": tftypes.NewValue(objectType.AttributeTypes["local_port_forwardings"], []tftypes.Value{}),
 			})
 
 			resp := &ephemeral.ValidateConfigResponse{}
