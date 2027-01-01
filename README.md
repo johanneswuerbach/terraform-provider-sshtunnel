@@ -19,6 +19,8 @@ connecting to database servers (e.g. AWS RDS) running inside a private network (
 ## Requirements
 
 * [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.10
+* [Go](https://go.dev/doc/install), to build the provider. The minimum version is listed in `go.mod`
+* [Docker](https://docs.docker.com/get-docker/) with Compose, to run the acceptance tests
 
 ## Development
 
@@ -56,7 +58,7 @@ To generate or update documentation, run `make generate`.
 
 In order to run the full suite of Acceptance tests, run `make testacc`.
 
-*Note:* Acceptance tests create real resources, and often cost money to run.
+*Note:* Acceptance tests run against a local SSH server and database started using Docker, no cloud resources are created.
 
 ```shell
 make testacc

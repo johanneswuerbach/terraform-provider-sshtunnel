@@ -27,12 +27,19 @@ ephemeral "sshtunnel_connection" "internal_db" {
 # Configure the database provider to connect to the database server through the SSH tunnel.
 provider "postgresql" {
   host = "localhost"
-  port = ephemeral.sshtunnel_connection.tunnel.local_port_forwardings.0.local_port
+  port = ephemeral.sshtunnel_connection.internal_db.local_port_forwardings[0].local_port
 
   # ...
 }
 
 # Connect through a jump server that asks for an MFA token after the public key was accepted.
+# An ephemeral variable is not stored in a saved plan, so a new token can be passed on apply.
+variable "mfa_token" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
 ephemeral "sshtunnel_connection" "internal_db_mfa" {
   host = "ssh.jump.server"
   port = 2222

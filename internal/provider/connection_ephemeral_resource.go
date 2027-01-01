@@ -78,15 +78,15 @@ func (r *ConnectionEphemeralResource) Metadata(ctx context.Context, req ephemera
 func (r *ConnectionEphemeralResource) Schema(ctx context.Context, req ephemeral.SchemaRequest, resp *ephemeral.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
-		MarkdownDescription: "The SSH Tunnel connection resource allows creating ephemeral SSH tunnels.",
+		MarkdownDescription: "The SSH Tunnel connection resource allows creating ephemeral SSH tunnels. The tunnel is opened separately during plan and apply, and closed once it is no longer needed.",
 
 		Attributes: map[string]schema.Attribute{
 			"host": schema.StringAttribute{
-				MarkdownDescription: "Host to connect to",
+				MarkdownDescription: "Host name or IP address of the SSH server",
 				Required:            true,
 			},
 			"port": schema.Int32Attribute{
-				MarkdownDescription: "Port to connect to",
+				MarkdownDescription: "Port of the SSH server",
 				Required:            true,
 			},
 			"user": schema.StringAttribute{
@@ -98,13 +98,13 @@ func (r *ConnectionEphemeralResource) Schema(ctx context.Context, req ephemeral.
 				MarkdownDescription: "Authentication details",
 				Attributes: map[string]schema.Attribute{
 					"private_key": schema.StringAttribute{
-						MarkdownDescription: "Private key to use for authentication. At least one of `private_key` or `keyboard_interactive` must be set",
+						MarkdownDescription: "Content of the private key to use for authentication, e.g. read using `file()`. Keys protected by a passphrase are not supported. At least one of `private_key` or `keyboard_interactive` must be set",
 						Optional:            true,
 					},
 					"keyboard_interactive": schema.ListNestedAttribute{
 						MarkdownDescription: "Responses to keyboard-interactive questions of the server, e.g. for passwords or MFA tokens. " +
 							"Tried after `private_key` if both are set. " +
-							"Terraform opens the connection separately during plan and apply, so a one-time token needs to be fresh for each",
+							"The tunnel is opened separately during plan and apply, so a one-time token needs to be fresh for each",
 						NestedObject: schema.NestedAttributeObject{
 							Attributes: map[string]schema.Attribute{
 								"prompt": schema.StringAttribute{
@@ -127,7 +127,7 @@ func (r *ConnectionEphemeralResource) Schema(ctx context.Context, req ephemeral.
 			"host_public_keys": schema.ListAttribute{
 				MarkdownDescription: "Public keys accepted as the server's host key, in `authorized_keys` format (e.g. `ssh-ed25519 AAAA...`). " +
 					"These are the contents of the `/etc/ssh/ssh_host_*_key.pub` files on the server, or the output of `ssh-keyscan` without the leading host name. " +
-					"The connection is refused unless the server presents one of these keys. " +
+					"The connection is refused unless the server presents one of these keys. To rotate a key, list the old and the new key of the same type. " +
 					"**If not set, the server's host key is not verified**, which leaves the connection open to man-in-the-middle attacks, so setting this is recommended.",
 				ElementType: types.StringType,
 				Optional:    true,
@@ -152,24 +152,24 @@ func localPortForwardingNestedObject() schema.NestedAttributeObject {
 	return schema.NestedAttributeObject{
 		Attributes: map[string]schema.Attribute{
 			"local_port": schema.Int32Attribute{
-				MarkdownDescription: "Local port to forward to (random if not specified)",
+				MarkdownDescription: "Local port to listen on, on all network interfaces. A random free port is used and returned if not set",
 				Optional:            true,
 				Computed:            true,
 			},
 			"remote_host": schema.StringAttribute{
-				MarkdownDescription: "Remote host to forward to",
+				MarkdownDescription: "Host to forward to, as seen from the SSH server",
 				Required:            true,
 			},
 			"remote_port": schema.Int32Attribute{
-				MarkdownDescription: "Remote port to forward to",
+				MarkdownDescription: "Port to forward to",
 				Required:            true,
 			},
 			"retry_attempts": schema.Int32Attribute{
-				MarkdownDescription: "Number of attempts to establish the connection",
+				MarkdownDescription: "Number of additional attempts to connect to the remote host if the first one fails. Defaults to `0`",
 				Optional:            true,
 			},
 			"retry_delay": schema.StringAttribute{
-				MarkdownDescription: "Delay between connection attempts",
+				MarkdownDescription: "Delay between attempts as a [Go duration](https://pkg.go.dev/time#ParseDuration), e.g. `5s`. Defaults to no delay",
 				Optional:            true,
 			},
 		},

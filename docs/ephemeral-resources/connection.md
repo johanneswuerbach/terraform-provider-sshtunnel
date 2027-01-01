@@ -3,12 +3,12 @@
 page_title: "sshtunnel_connection Ephemeral Resource - sshtunnel"
 subcategory: ""
 description: |-
-  The SSH Tunnel connection resource allows creating ephemeral SSH tunnels.
+  The SSH Tunnel connection resource allows creating ephemeral SSH tunnels. The tunnel is opened separately during plan and apply, and closed once it is no longer needed.
 ---
 
 # sshtunnel_connection (Ephemeral Resource)
 
-The SSH Tunnel connection resource allows creating ephemeral SSH tunnels.
+The SSH Tunnel connection resource allows creating ephemeral SSH tunnels. The tunnel is opened separately during plan and apply, and closed once it is no longer needed.
 
 ## Example Usage
 
@@ -41,12 +41,19 @@ ephemeral "sshtunnel_connection" "internal_db" {
 # Configure the database provider to connect to the database server through the SSH tunnel.
 provider "postgresql" {
   host = "localhost"
-  port = ephemeral.sshtunnel_connection.tunnel.local_port_forwardings.0.local_port
+  port = ephemeral.sshtunnel_connection.internal_db.local_port_forwardings[0].local_port
 
   # ...
 }
 
 # Connect through a jump server that asks for an MFA token after the public key was accepted.
+# An ephemeral variable is not stored in a saved plan, so a new token can be passed on apply.
+variable "mfa_token" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
 ephemeral "sshtunnel_connection" "internal_db_mfa" {
   host = "ssh.jump.server"
   port = 2222
@@ -103,13 +110,13 @@ provider "postgresql" {
 ### Required
 
 - `auth` (Attributes, Sensitive) Authentication details (see [below for nested schema](#nestedatt--auth))
-- `host` (String) Host to connect to
-- `port` (Number) Port to connect to
+- `host` (String) Host name or IP address of the SSH server
+- `port` (Number) Port of the SSH server
 - `user` (String, Sensitive) User to connect as
 
 ### Optional
 
-- `host_public_keys` (List of String) Public keys accepted as the server's host key, in `authorized_keys` format (e.g. `ssh-ed25519 AAAA...`). These are the contents of the `/etc/ssh/ssh_host_*_key.pub` files on the server, or the output of `ssh-keyscan` without the leading host name. The connection is refused unless the server presents one of these keys. **If not set, the server's host key is not verified**, which leaves the connection open to man-in-the-middle attacks, so setting this is recommended.
+- `host_public_keys` (List of String) Public keys accepted as the server's host key, in `authorized_keys` format (e.g. `ssh-ed25519 AAAA...`). These are the contents of the `/etc/ssh/ssh_host_*_key.pub` files on the server, or the output of `ssh-keyscan` without the leading host name. The connection is refused unless the server presents one of these keys. To rotate a key, list the old and the new key of the same type. **If not set, the server's host key is not verified**, which leaves the connection open to man-in-the-middle attacks, so setting this is recommended.
 - `local_port_forwardings` (Attributes List) Local port forwardings. Can be combined with `named_local_port_forwardings`, at least one of the two is required (see [below for nested schema](#nestedatt--local_port_forwardings))
 - `named_local_port_forwardings` (Attributes Map) Local port forwardings by name, which allows referencing a forwarding by its name instead of its position. Can be combined with `local_port_forwardings`, at least one of the two is required (see [below for nested schema](#nestedatt--named_local_port_forwardings))
 
@@ -118,8 +125,8 @@ provider "postgresql" {
 
 Optional:
 
-- `keyboard_interactive` (Attributes List) Responses to keyboard-interactive questions of the server, e.g. for passwords or MFA tokens. Tried after `private_key` if both are set. Terraform opens the connection separately during plan and apply, so a one-time token needs to be fresh for each (see [below for nested schema](#nestedatt--auth--keyboard_interactive))
-- `private_key` (String) Private key to use for authentication. At least one of `private_key` or `keyboard_interactive` must be set
+- `keyboard_interactive` (Attributes List) Responses to keyboard-interactive questions of the server, e.g. for passwords or MFA tokens. Tried after `private_key` if both are set. The tunnel is opened separately during plan and apply, so a one-time token needs to be fresh for each (see [below for nested schema](#nestedatt--auth--keyboard_interactive))
+- `private_key` (String) Content of the private key to use for authentication, e.g. read using `file()`. Keys protected by a passphrase are not supported. At least one of `private_key` or `keyboard_interactive` must be set
 
 <a id="nestedatt--auth--keyboard_interactive"></a>
 ### Nested Schema for `auth.keyboard_interactive`
@@ -136,14 +143,14 @@ Required:
 
 Required:
 
-- `remote_host` (String) Remote host to forward to
-- `remote_port` (Number) Remote port to forward to
+- `remote_host` (String) Host to forward to, as seen from the SSH server
+- `remote_port` (Number) Port to forward to
 
 Optional:
 
-- `local_port` (Number) Local port to forward to (random if not specified)
-- `retry_attempts` (Number) Number of attempts to establish the connection
-- `retry_delay` (String) Delay between connection attempts
+- `local_port` (Number) Local port to listen on, on all network interfaces. A random free port is used and returned if not set
+- `retry_attempts` (Number) Number of additional attempts to connect to the remote host if the first one fails. Defaults to `0`
+- `retry_delay` (String) Delay between attempts as a [Go duration](https://pkg.go.dev/time#ParseDuration), e.g. `5s`. Defaults to no delay
 
 
 <a id="nestedatt--named_local_port_forwardings"></a>
@@ -151,11 +158,11 @@ Optional:
 
 Required:
 
-- `remote_host` (String) Remote host to forward to
-- `remote_port` (Number) Remote port to forward to
+- `remote_host` (String) Host to forward to, as seen from the SSH server
+- `remote_port` (Number) Port to forward to
 
 Optional:
 
-- `local_port` (Number) Local port to forward to (random if not specified)
-- `retry_attempts` (Number) Number of attempts to establish the connection
-- `retry_delay` (String) Delay between connection attempts
+- `local_port` (Number) Local port to listen on, on all network interfaces. A random free port is used and returned if not set
+- `retry_attempts` (Number) Number of additional attempts to connect to the remote host if the first one fails. Defaults to `0`
+- `retry_delay` (String) Delay between attempts as a [Go duration](https://pkg.go.dev/time#ParseDuration), e.g. `5s`. Defaults to no delay
