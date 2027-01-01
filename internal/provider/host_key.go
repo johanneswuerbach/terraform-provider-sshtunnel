@@ -100,9 +100,6 @@ func parseHostPublicKey(s string) (ssh.PublicKey, error) {
 	if _, ok := key.(*ssh.Certificate); ok {
 		return nil, fmt.Errorf("certificates are not supported, got %s", key.Type())
 	}
-	if key.Type() == "ssh-dss" {
-		return nil, fmt.Errorf("%s keys are insecure and not supported", key.Type())
-	}
 
 	return key, nil
 }
