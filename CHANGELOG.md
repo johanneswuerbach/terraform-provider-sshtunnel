@@ -1,3 +1,1 @@
-## 0.1.0 (Unreleased)
-
-FEATURES:
+See the [GitHub releases](https://github.com/johanneswuerbach/terraform-provider-sshtunnel/releases) for the changes of each version.

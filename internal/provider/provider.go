@@ -36,7 +36,7 @@ func (p *SSHTunnelProvider) Metadata(ctx context.Context, req provider.MetadataR
 
 func (p *SSHTunnelProvider) Schema(ctx context.Context, req provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "The SSH Tunnel provider allow creating ephemeral SSH tunnels.",
+		MarkdownDescription: "The SSH Tunnel provider allows creating ephemeral SSH tunnels, e.g. to reach a database in a private network through a jump host. It requires Terraform 1.10 or later.",
 	}
 }
 
