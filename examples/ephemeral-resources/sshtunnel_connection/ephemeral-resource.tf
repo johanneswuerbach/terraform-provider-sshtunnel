@@ -13,6 +13,10 @@ ephemeral "sshtunnel_connection" "internal_db" {
     private_key = file("jump.key")
   }
 
+  # Only connect if the server presents this host key, e.g. a copy of
+  # /etc/ssh/ssh_host_ed25519_key.pub from the jump server.
+  host_public_keys = [file("jump_host_key.pub")]
+
   local_port_forwardings = [{
     local_port  = 15432
     remote_host = "db.server"

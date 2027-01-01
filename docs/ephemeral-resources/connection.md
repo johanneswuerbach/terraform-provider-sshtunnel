@@ -27,6 +27,10 @@ ephemeral "sshtunnel_connection" "internal_db" {
     private_key = file("jump.key")
   }
 
+  # Only connect if the server presents this host key, e.g. a copy of
+  # /etc/ssh/ssh_host_ed25519_key.pub from the jump server.
+  host_public_keys = [file("jump_host_key.pub")]
+
   local_port_forwardings = [{
     local_port  = 15432
     remote_host = "db.server"
@@ -53,6 +57,10 @@ provider "postgresql" {
 - `local_port_forwardings` (Attributes List) Local port forwardings (see [below for nested schema](#nestedatt--local_port_forwardings))
 - `port` (Number) Port to connect to
 - `user` (String, Sensitive) User to connect as
+
+### Optional
+
+- `host_public_keys` (List of String) Public keys accepted as the server's host key, in `authorized_keys` format (e.g. `ssh-ed25519 AAAA...`). These are the contents of the `/etc/ssh/ssh_host_*_key.pub` files on the server, or the output of `ssh-keyscan` without the leading host name. The connection is refused unless the server presents one of these keys. **If not set, the server's host key is not verified**, which leaves the connection open to man-in-the-middle attacks, so setting this is recommended.
 
 <a id="nestedatt--auth"></a>
 ### Nested Schema for `auth`
