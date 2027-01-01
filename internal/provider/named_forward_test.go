@@ -255,6 +255,13 @@ func TestNamedForwardValidate(t *testing.T) {
 			attrs: namedForwardAttrs{"named_local_port_forwardings": namedForwardAttrs{"cache": forwarding(nil), "db": invalidDelay}},
 			want:  `Invalid retry delay for named_local_port_forwardings["db"]: `,
 		},
+		"empty local_host": {
+			attrs: namedForwardAttrs{"named_local_port_forwardings": namedForwardAttrs{"db": forwarding(namedForwardAttrs{"local_host": ""})}},
+			want:  `Local host for named_local_port_forwardings["db"] must not be empty`,
+		},
+		"unknown local_host": {
+			attrs: namedForwardAttrs{"named_local_port_forwardings": namedForwardAttrs{"db": forwarding(namedForwardAttrs{"local_host": tftypes.UnknownValue})}},
+		},
 		"unknown retry_delay in list": {
 			attrs: namedForwardAttrs{"local_port_forwardings": []any{unknownDelay}},
 		},
@@ -396,6 +403,13 @@ func TestNamedForwardOpen_Failure(t *testing.T) {
 				return namedForwardAttrs{"local_port": namedForwardPort(t, namedForwardListen(t))}
 			},
 			want: `Unable to create port forwarding for named_local_port_forwardings["db"]`,
+		},
+		// 192.0.2.1 is reserved for documentation, so it is never a local address.
+		"unavailable local_host": {
+			attrs: func(t *testing.T) namedForwardAttrs {
+				return namedForwardAttrs{"local_host": "192.0.2.1"}
+			},
+			want: "listen tcp 192.0.2.1:",
 		},
 		"invalid retry_delay": {
 			attrs: func(t *testing.T) namedForwardAttrs {

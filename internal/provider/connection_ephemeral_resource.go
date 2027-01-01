@@ -37,6 +37,7 @@ type ConnectionEphemeralResource struct {
 }
 
 type ConnectionEphemeralResourceModelLocalPortForwarding struct {
+	LocalHost     types.String `tfsdk:"local_host"`
 	LocalPort     types.Int32  `tfsdk:"local_port"`
 	RemoteHost    types.String `tfsdk:"remote_host"`
 	RemotePort    types.Int32  `tfsdk:"remote_port"`
@@ -151,8 +152,13 @@ func (r *ConnectionEphemeralResource) Schema(ctx context.Context, req ephemeral.
 func localPortForwardingNestedObject() schema.NestedAttributeObject {
 	return schema.NestedAttributeObject{
 		Attributes: map[string]schema.Attribute{
+			"local_host": schema.StringAttribute{
+				MarkdownDescription: "Local address to listen on. Defaults to `127.0.0.1`, which only allows connections from the machine running Terraform. " +
+					"Use `0.0.0.0` to listen on all network interfaces, e.g. to use the tunnel from a container. Anyone who can reach the address can use the tunnel",
+				Optional: true,
+			},
 			"local_port": schema.Int32Attribute{
-				MarkdownDescription: "Local port to listen on, on all network interfaces. A random free port is used and returned if not set",
+				MarkdownDescription: "Local port to listen on. A random free port is used and returned if not set",
 				Optional:            true,
 				Computed:            true,
 			},
@@ -233,6 +239,10 @@ func (r *ConnectionEphemeralResource) ValidateConfig(ctx context.Context, req ep
 
 func validateLocalPortForwarding(p path.Path, localPortForwarding ConnectionEphemeralResourceModelLocalPortForwarding) diag.Diagnostics {
 	diags := diag.Diagnostics{}
+
+	if localHost := localPortForwarding.LocalHost; !localHost.IsNull() && !localHost.IsUnknown() && localHost.ValueString() == "" {
+		diags.AddAttributeError(p.AtName("local_host"), "Local Port Forwarding Error", fmt.Sprintf("Local host for %s must not be empty", p))
+	}
 
 	if localPortForwarding.RetryDelay.IsNull() || localPortForwarding.RetryDelay.IsUnknown() {
 		return diags
@@ -390,6 +400,7 @@ func openLocalPortForwarding(ctx context.Context, tunnelInfo *TunnelInfo, p path
 	diags := diag.Diagnostics{}
 
 	conf := &portforward.Config{
+		LocalHost:  localPortForwarding.LocalHost.ValueString(),
 		LocalPort:  localPortForwarding.LocalPort.ValueInt32Pointer(),
 		RemoteAddr: hostAddr(localPortForwarding.RemoteHost, localPortForwarding.RemotePort),
 	}
