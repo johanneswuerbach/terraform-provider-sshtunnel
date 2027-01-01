@@ -27,6 +27,10 @@ ephemeral "sshtunnel_connection" "internal_db" {
     private_key = file("jump.key")
   }
 
+  # Only connect if the server presents this host key, e.g. a copy of
+  # /etc/ssh/ssh_host_ed25519_key.pub from the jump server.
+  host_public_keys = [file("jump_host_key.pub")]
+
   local_port_forwardings = [{
     local_port  = 15432
     remote_host = "db.server"
@@ -40,6 +44,26 @@ provider "postgresql" {
   port = ephemeral.sshtunnel_connection.tunnel.local_port_forwardings.0.local_port
 
   # ...
+}
+
+# Connect through a jump server that asks for an MFA token after the public key was accepted.
+ephemeral "sshtunnel_connection" "internal_db_mfa" {
+  host = "ssh.jump.server"
+  port = 2222
+  user = "jump"
+
+  auth = {
+    private_key = file("jump.key")
+    keyboard_interactive = [{
+      prompt   = "Token:"
+      response = var.mfa_token
+    }]
+  }
+
+  local_port_forwardings = [{
+    remote_host = "db.server"
+    remote_port = 5432
+  }]
 }
 
 # Forwardings can also be named, which allows referencing them by name instead of position.
@@ -85,15 +109,26 @@ provider "postgresql" {
 
 ### Optional
 
+- `host_public_keys` (List of String) Public keys accepted as the server's host key, in `authorized_keys` format (e.g. `ssh-ed25519 AAAA...`). These are the contents of the `/etc/ssh/ssh_host_*_key.pub` files on the server, or the output of `ssh-keyscan` without the leading host name. The connection is refused unless the server presents one of these keys. **If not set, the server's host key is not verified**, which leaves the connection open to man-in-the-middle attacks, so setting this is recommended.
 - `local_port_forwardings` (Attributes List) Local port forwardings. Can be combined with `named_local_port_forwardings`, at least one of the two is required (see [below for nested schema](#nestedatt--local_port_forwardings))
 - `named_local_port_forwardings` (Attributes Map) Local port forwardings by name, which allows referencing a forwarding by its name instead of its position. Can be combined with `local_port_forwardings`, at least one of the two is required (see [below for nested schema](#nestedatt--named_local_port_forwardings))
 
 <a id="nestedatt--auth"></a>
 ### Nested Schema for `auth`
 
+Optional:
+
+- `keyboard_interactive` (Attributes List) Responses to keyboard-interactive questions of the server, e.g. for passwords or MFA tokens. Tried after `private_key` if both are set. Terraform opens the connection separately during plan and apply, so a one-time token needs to be fresh for each (see [below for nested schema](#nestedatt--auth--keyboard_interactive))
+- `private_key` (String) Private key to use for authentication. At least one of `private_key` or `keyboard_interactive` must be set
+
+<a id="nestedatt--auth--keyboard_interactive"></a>
+### Nested Schema for `auth.keyboard_interactive`
+
 Required:
 
-- `private_key` (String) Private key to use for authentication
+- `prompt` (String) Case-sensitive text contained in the question to respond to, the first matching entry is used
+- `response` (String, Sensitive) Response to send
+
 
 
 <a id="nestedatt--local_port_forwardings"></a>

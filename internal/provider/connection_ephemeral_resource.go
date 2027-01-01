@@ -45,7 +45,8 @@ type ConnectionEphemeralResourceModelLocalPortForwarding struct {
 }
 
 type ConnectionEphemeralResourceModelAuth struct {
-	PrivateKey types.String `tfsdk:"private_key"`
+	PrivateKey          types.String `tfsdk:"private_key"`
+	KeyboardInteractive types.List   `tfsdk:"keyboard_interactive"`
 }
 
 // ConnectionEphemeralResourceModel describes the resource data model.
@@ -54,6 +55,7 @@ type ConnectionEphemeralResourceModel struct {
 	Port                 types.Int32                                           `tfsdk:"port"`
 	User                 types.String                                          `tfsdk:"user"`
 	Auth                 ConnectionEphemeralResourceModelAuth                  `tfsdk:"auth"`
+	HostPublicKeys       types.List                                            `tfsdk:"host_public_keys"`
 	LocalPortForwardings []ConnectionEphemeralResourceModelLocalPortForwarding `tfsdk:"local_port_forwardings"`
 
 	// NamedLocalPortForwardings holds ConnectionEphemeralResourceModelLocalPortForwarding
@@ -96,12 +98,39 @@ func (r *ConnectionEphemeralResource) Schema(ctx context.Context, req ephemeral.
 				MarkdownDescription: "Authentication details",
 				Attributes: map[string]schema.Attribute{
 					"private_key": schema.StringAttribute{
-						MarkdownDescription: "Private key to use for authentication",
-						Required:            true,
+						MarkdownDescription: "Private key to use for authentication. At least one of `private_key` or `keyboard_interactive` must be set",
+						Optional:            true,
+					},
+					"keyboard_interactive": schema.ListNestedAttribute{
+						MarkdownDescription: "Responses to keyboard-interactive questions of the server, e.g. for passwords or MFA tokens. " +
+							"Tried after `private_key` if both are set. " +
+							"Terraform opens the connection separately during plan and apply, so a one-time token needs to be fresh for each",
+						NestedObject: schema.NestedAttributeObject{
+							Attributes: map[string]schema.Attribute{
+								"prompt": schema.StringAttribute{
+									MarkdownDescription: "Case-sensitive text contained in the question to respond to, the first matching entry is used",
+									Required:            true,
+								},
+								"response": schema.StringAttribute{
+									MarkdownDescription: "Response to send",
+									Required:            true,
+									Sensitive:           true,
+								},
+							},
+						},
+						Optional: true,
 					},
 				},
 				Required:  true,
 				Sensitive: true,
+			},
+			"host_public_keys": schema.ListAttribute{
+				MarkdownDescription: "Public keys accepted as the server's host key, in `authorized_keys` format (e.g. `ssh-ed25519 AAAA...`). " +
+					"These are the contents of the `/etc/ssh/ssh_host_*_key.pub` files on the server, or the output of `ssh-keyscan` without the leading host name. " +
+					"The connection is refused unless the server presents one of these keys. " +
+					"**If not set, the server's host key is not verified**, which leaves the connection open to man-in-the-middle attacks, so setting this is recommended.",
+				ElementType: types.StringType,
+				Optional:    true,
 			},
 			"local_port_forwardings": schema.ListNestedAttribute{
 				MarkdownDescription: "Local port forwardings. Can be combined with `named_local_port_forwardings`, at least one of the two is required",
@@ -176,6 +205,15 @@ func (r *ConnectionEphemeralResource) ValidateConfig(ctx context.Context, req ep
 		return
 	}
 
+	if !data.HostPublicKeys.IsNull() {
+		// Unknown values are fine here, they are resolved before the resource is opened.
+		_, _, diags := parseHostPublicKeys(data.HostPublicKeys)
+		resp.Diagnostics.Append(diags...)
+	}
+
+	_, diags := validateAuth(ctx, data.Auth)
+	resp.Diagnostics.Append(diags...)
+
 	if data.LocalPortForwardings == nil && data.NamedLocalPortForwardings.IsNull() {
 		resp.Diagnostics.AddError("Missing Local Port Forwardings", "At least one of local_port_forwardings or named_local_port_forwardings must be set")
 		return
@@ -243,6 +281,9 @@ func (r *ConnectionEphemeralResource) Open(ctx context.Context, req ephemeral.Op
 		return
 	}
 
+	hostKeyCallback, hostKeyAlgorithms, diags := hostKeyVerification(data.HostPublicKeys)
+	resp.Diagnostics.Append(diags...)
+
 	named, diags := namedLocalPortForwardings(ctx, data.NamedLocalPortForwardings)
 	resp.Diagnostics.Append(diags...)
 
@@ -263,18 +304,32 @@ func (r *ConnectionEphemeralResource) Open(ctx context.Context, req ephemeral.Op
 
 	// Setup SSH connection
 
-	signer, err := ssh.ParsePrivateKey([]byte(data.Auth.PrivateKey.ValueString()))
-	if err != nil {
-		resp.Diagnostics.AddError("Private Key Error", fmt.Sprintf("Unable to parse private key, got error: %s", err))
+	keyboardInteractive, diags := validateAuth(ctx, data.Auth)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
+	var authMethods []ssh.AuthMethod
+
+	if !data.Auth.PrivateKey.IsNull() {
+		signer, err := ssh.ParsePrivateKey([]byte(data.Auth.PrivateKey.ValueString()))
+		if err != nil {
+			resp.Diagnostics.AddError("Private Key Error", fmt.Sprintf("Unable to parse private key, got error: %s", err))
+			return
+		}
+		authMethods = append(authMethods, ssh.PublicKeys(signer))
+	}
+
+	if len(keyboardInteractive) > 0 {
+		authMethods = append(authMethods, ssh.KeyboardInteractive(keyboardInteractiveChallenge(keyboardInteractive)))
+	}
+
 	conn, err := ssh.Dial("tcp", hostAddr(data.Host, data.Port), &ssh.ClientConfig{
-		User: data.User.ValueString(),
-		Auth: []ssh.AuthMethod{
-			ssh.PublicKeys(signer),
-		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		User:              data.User.ValueString(),
+		Auth:              authMethods,
+		HostKeyCallback:   hostKeyCallback,
+		HostKeyAlgorithms: hostKeyAlgorithms,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Connection Error", fmt.Sprintf("Unable to connect to host %s, got error: %s", data.Host.ValueString(), err))
