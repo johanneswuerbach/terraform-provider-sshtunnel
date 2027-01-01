@@ -3,12 +3,12 @@ package provider
 import (
 	"context"
 	"crypto"
-	"crypto/dsa" //nolint:staticcheck // Needed to test that DSA keys are rejected.
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"math/big"
 	"slices"
 	"strings"
@@ -73,24 +73,23 @@ func TestParseHostPublicKey(t *testing.T) {
 	key := hostKeyAuthorized(signer.PublicKey())
 	_, encoded, _ := strings.Cut(key, " ")
 
-	cert := &ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.HostCert, ValidBefore: ssh.CertTimeInfinity}
+	cert := &ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.HostCert, ValidPrincipals: []string{"jump"}, ValidBefore: ssh.CertTimeInfinity}
 	if err := cert.SignCert(rand.Reader, signer); err != nil {
 		t.Fatalf("Failed to sign certificate: %v", err)
 	}
 
-	// Only the encoding matters here, so the parameters don't have to be a real
-	// DSA group as long as they have the expected size.
-	dsaKey, err := ssh.NewPublicKey(&dsa.PublicKey{
-		Parameters: dsa.Parameters{
-			P: new(big.Int).SetBit(big.NewInt(1), 1023, 1),
-			Q: new(big.Int).SetBit(big.NewInt(1), 159, 1),
-			G: big.NewInt(2),
-		},
-		Y: big.NewInt(4),
-	})
-	if err != nil {
-		t.Fatalf("Failed to create DSA key: %v", err)
-	}
+	// x/crypto/ssh doesn't support DSA anymore, so encode the key by hand. Only
+	// the encoding matters here, the parameters don't have to be a real DSA group.
+	dsaKey := "ssh-dss " + base64.StdEncoding.EncodeToString(ssh.Marshal(struct {
+		Type       string
+		P, Q, G, Y *big.Int
+	}{
+		Type: "ssh-dss",
+		P:    new(big.Int).SetBit(big.NewInt(1), 1023, 1),
+		Q:    new(big.Int).SetBit(big.NewInt(1), 159, 1),
+		G:    big.NewInt(2),
+		Y:    big.NewInt(4),
+	}))
 
 	tests := map[string]struct {
 		in      string
@@ -113,7 +112,7 @@ func TestParseHostPublicKey(t *testing.T) {
 		"options":              {in: `restrict,command="true" ` + key, wantErr: "unexpected data before the key type"},
 		"ssh-keyscan host":     {in: "[jump.example]:2222 " + key, wantErr: "unexpected data before the key type"},
 		"certificate":          {in: hostKeyAuthorized(cert), wantErr: "certificates are not supported"},
-		"DSA":                  {in: hostKeyAuthorized(dsaKey), wantErr: "ssh-dss keys are insecure"},
+		"DSA":                  {in: dsaKey, wantErr: "no key found"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
