@@ -64,7 +64,7 @@ func kiStartServer(t *testing.T, publicKey ssh.PublicKey, steps [][2]string) *ki
 				return nil, errors.New("wrong answer")
 			}
 		}
-		return nil, nil
+		return &ssh.Permissions{}, nil
 	}
 
 	config := &ssh.ServerConfig{}
