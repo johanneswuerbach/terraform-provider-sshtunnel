@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral/schema"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -52,6 +55,10 @@ type ConnectionEphemeralResourceModel struct {
 	User                 types.String                                          `tfsdk:"user"`
 	Auth                 ConnectionEphemeralResourceModelAuth                  `tfsdk:"auth"`
 	LocalPortForwardings []ConnectionEphemeralResourceModelLocalPortForwarding `tfsdk:"local_port_forwardings"`
+
+	// NamedLocalPortForwardings holds ConnectionEphemeralResourceModelLocalPortForwarding
+	// objects. It is a types.Map as a Go map can't represent unknown values.
+	NamedLocalPortForwardings types.Map `tfsdk:"named_local_port_forwardings"`
 }
 
 const (
@@ -97,33 +104,44 @@ func (r *ConnectionEphemeralResource) Schema(ctx context.Context, req ephemeral.
 				Sensitive: true,
 			},
 			"local_port_forwardings": schema.ListNestedAttribute{
-				MarkdownDescription: "Local port forwardings",
-				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"local_port": schema.Int32Attribute{
-							MarkdownDescription: "Local port to forward to (random if not specified)",
-							Optional:            true,
-							Computed:            true,
-						},
-						"remote_host": schema.StringAttribute{
-							MarkdownDescription: "Remote host to forward to",
-							Required:            true,
-						},
-						"remote_port": schema.Int32Attribute{
-							MarkdownDescription: "Remote port to forward to",
-							Required:            true,
-						},
-						"retry_attempts": schema.Int32Attribute{
-							MarkdownDescription: "Number of attempts to establish the connection",
-							Optional:            true,
-						},
-						"retry_delay": schema.StringAttribute{
-							MarkdownDescription: "Delay between connection attempts",
-							Optional:            true,
-						},
-					},
-				},
-				Required: true,
+				MarkdownDescription: "Local port forwardings. Can be combined with `named_local_port_forwardings`, at least one of the two is required",
+				NestedObject:        localPortForwardingNestedObject(),
+				Optional:            true,
+			},
+			"named_local_port_forwardings": schema.MapNestedAttribute{
+				MarkdownDescription: "Local port forwardings by name, which allows referencing a forwarding by its name instead of its position. Can be combined with `local_port_forwardings`, at least one of the two is required",
+				NestedObject:        localPortForwardingNestedObject(),
+				Optional:            true,
+			},
+		},
+	}
+}
+
+// localPortForwardingNestedObject is shared by local_port_forwardings and
+// named_local_port_forwardings so both accept the same attributes.
+func localPortForwardingNestedObject() schema.NestedAttributeObject {
+	return schema.NestedAttributeObject{
+		Attributes: map[string]schema.Attribute{
+			"local_port": schema.Int32Attribute{
+				MarkdownDescription: "Local port to forward to (random if not specified)",
+				Optional:            true,
+				Computed:            true,
+			},
+			"remote_host": schema.StringAttribute{
+				MarkdownDescription: "Remote host to forward to",
+				Required:            true,
+			},
+			"remote_port": schema.Int32Attribute{
+				MarkdownDescription: "Remote port to forward to",
+				Required:            true,
+			},
+			"retry_attempts": schema.Int32Attribute{
+				MarkdownDescription: "Number of attempts to establish the connection",
+				Optional:            true,
+			},
+			"retry_delay": schema.StringAttribute{
+				MarkdownDescription: "Delay between connection attempts",
+				Optional:            true,
 			},
 		},
 	}
@@ -158,19 +176,75 @@ func (r *ConnectionEphemeralResource) ValidateConfig(ctx context.Context, req ep
 		return
 	}
 
-	for _, localPortForwarding := range data.LocalPortForwardings {
-		if !localPortForwarding.RetryDelay.IsNull() {
-			if _, err := time.ParseDuration(localPortForwarding.RetryDelay.ValueString()); err != nil {
-				resp.Diagnostics.AddError("Local Port Forwarding Error", fmt.Sprintf("Invalid retry delay: %s", err))
-			}
-		}
+	if data.LocalPortForwardings == nil && data.NamedLocalPortForwardings.IsNull() {
+		resp.Diagnostics.AddError("Missing Local Port Forwardings", "At least one of local_port_forwardings or named_local_port_forwardings must be set")
+		return
 	}
+
+	for i, localPortForwarding := range data.LocalPortForwardings {
+		resp.Diagnostics.Append(validateLocalPortForwarding(path.Root("local_port_forwardings").AtListIndex(i), localPortForwarding)...)
+	}
+
+	named, diags := namedLocalPortForwardings(ctx, data.NamedLocalPortForwardings)
+	resp.Diagnostics.Append(diags...)
+
+	for _, name := range slices.Sorted(maps.Keys(named)) {
+		resp.Diagnostics.Append(validateLocalPortForwarding(path.Root("named_local_port_forwardings").AtMapKey(name), named[name])...)
+	}
+}
+
+func validateLocalPortForwarding(p path.Path, localPortForwarding ConnectionEphemeralResourceModelLocalPortForwarding) diag.Diagnostics {
+	diags := diag.Diagnostics{}
+
+	if localPortForwarding.RetryDelay.IsNull() || localPortForwarding.RetryDelay.IsUnknown() {
+		return diags
+	}
+
+	if _, err := time.ParseDuration(localPortForwarding.RetryDelay.ValueString()); err != nil {
+		diags.AddAttributeError(p.AtName("retry_delay"), "Local Port Forwarding Error", fmt.Sprintf("Invalid retry delay for %s: %s", p, err))
+	}
+
+	return diags
+}
+
+// namedLocalPortForwardings decodes the named_local_port_forwardings attribute.
+// Unknown entries, which only occur during validation, are left out.
+func namedLocalPortForwardings(ctx context.Context, m types.Map) (map[string]ConnectionEphemeralResourceModelLocalPortForwarding, diag.Diagnostics) {
+	diags := diag.Diagnostics{}
+	named := make(map[string]ConnectionEphemeralResourceModelLocalPortForwarding, len(m.Elements()))
+
+	for name, element := range m.Elements() {
+		if element.IsUnknown() {
+			continue
+		}
+
+		p := path.Root("named_local_port_forwardings").AtMapKey(name)
+
+		object, ok := element.(types.Object)
+		if !ok || object.IsNull() {
+			diags.AddAttributeError(p, "Local Port Forwarding Error", fmt.Sprintf("%s must be an object and not null", p))
+			continue
+		}
+
+		var localPortForwarding ConnectionEphemeralResourceModelLocalPortForwarding
+		diags.Append(object.As(ctx, &localPortForwarding, basetypes.ObjectAsOptions{})...)
+		named[name] = localPortForwarding
+	}
+
+	return named, diags
 }
 
 func (r *ConnectionEphemeralResource) Open(ctx context.Context, req ephemeral.OpenRequest, resp *ephemeral.OpenResponse) {
 	var data ConnectionEphemeralResourceModel
 
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	named, diags := namedLocalPortForwardings(ctx, data.NamedLocalPortForwardings)
+	resp.Diagnostics.Append(diags...)
 
 	if resp.Diagnostics.HasError() {
 		return
@@ -211,48 +285,94 @@ func (r *ConnectionEphemeralResource) Open(ctx context.Context, req ephemeral.Op
 
 	// Setup local port forwardings
 
-	for i, localPortForwarding := range data.LocalPortForwardings {
-		conf := &portforward.Config{
-			LocalPort:  localPortForwarding.LocalPort.ValueInt32Pointer(),
-			RemoteAddr: hostAddr(localPortForwarding.RemoteHost, localPortForwarding.RemotePort),
-		}
+	resp.Diagnostics.Append(openLocalPortForwardings(ctx, tunnelInfo, &data, named)...)
 
-		if !localPortForwarding.RetryDelay.IsNull() {
-			retryDelay, err := time.ParseDuration(localPortForwarding.RetryDelay.ValueString())
-			if err != nil {
-				resp.Diagnostics.AddError("Local Port Forwarding Error", fmt.Sprintf("Invalid retry delay: %s", err))
-				return
-			}
-			conf.RetryDelay = retryDelay
-		}
-
-		if !localPortForwarding.RetryAttempts.IsNull() {
-			conf.RetryAttempts = localPortForwarding.RetryAttempts.ValueInt32()
-		}
-
-		listener, err := portforward.New(ctx, conn, conf)
-		if err != nil {
-			resp.Diagnostics.AddError("Port Forwarding Error", fmt.Sprintf("Unable to create port forwarding, got error: %s", err))
-			resp.Diagnostics.Append(r.closeByConnectionID(id)...)
-			return
-		}
-		tunnelInfo.listeners = append(tunnelInfo.listeners, listener)
-
-		tcpAddr, ok := listener.Addr().(*net.TCPAddr)
-		if !ok {
-			resp.Diagnostics.AddError("Port Forwarding Error", "Listener address is not a TCP address")
-			resp.Diagnostics.Append(r.closeByConnectionID(id)...)
-			return
-		}
-
-		tflog.Info(ctx, "Port forwarding created", map[string]interface{}{
-			"local_port": tcpAddr.Port,
-		})
-
-		data.LocalPortForwardings[i].LocalPort = basetypes.NewInt32Value(int32(tcpAddr.Port))
+	if !resp.Diagnostics.HasError() {
+		resp.Diagnostics.Append(resp.Result.Set(ctx, data)...)
 	}
 
-	resp.Diagnostics.Append(resp.Result.Set(ctx, data)...)
+	// Terraform doesn't call Close if Open failed.
+	if resp.Diagnostics.HasError() {
+		resp.Diagnostics.Append(r.closeByConnectionID(id)...)
+	}
+}
+
+// openLocalPortForwardings opens all port forwardings and stores the local ports
+// in data. It stops at the first failure, leaving the cleanup to the caller.
+func openLocalPortForwardings(ctx context.Context, tunnelInfo *TunnelInfo, data *ConnectionEphemeralResourceModel, named map[string]ConnectionEphemeralResourceModelLocalPortForwarding) diag.Diagnostics {
+	diags := diag.Diagnostics{}
+
+	for i := range data.LocalPortForwardings {
+		diags.Append(openLocalPortForwarding(ctx, tunnelInfo, path.Root("local_port_forwardings").AtListIndex(i), &data.LocalPortForwardings[i])...)
+		if diags.HasError() {
+			return diags
+		}
+	}
+
+	if data.NamedLocalPortForwardings.IsNull() {
+		return diags
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(named)) {
+		localPortForwarding := named[name]
+		diags.Append(openLocalPortForwarding(ctx, tunnelInfo, path.Root("named_local_port_forwardings").AtMapKey(name), &localPortForwarding)...)
+		if diags.HasError() {
+			return diags
+		}
+		named[name] = localPortForwarding
+	}
+
+	result, d := types.MapValueFrom(ctx, data.NamedLocalPortForwardings.ElementType(ctx), named)
+	diags.Append(d...)
+	data.NamedLocalPortForwardings = result
+
+	return diags
+}
+
+// openLocalPortForwarding opens a single port forwarding, tracks its listener in
+// tunnelInfo and sets the local port it is listening on.
+func openLocalPortForwarding(ctx context.Context, tunnelInfo *TunnelInfo, p path.Path, localPortForwarding *ConnectionEphemeralResourceModelLocalPortForwarding) diag.Diagnostics {
+	diags := diag.Diagnostics{}
+
+	conf := &portforward.Config{
+		LocalPort:  localPortForwarding.LocalPort.ValueInt32Pointer(),
+		RemoteAddr: hostAddr(localPortForwarding.RemoteHost, localPortForwarding.RemotePort),
+	}
+
+	if !localPortForwarding.RetryDelay.IsNull() {
+		retryDelay, err := time.ParseDuration(localPortForwarding.RetryDelay.ValueString())
+		if err != nil {
+			diags.AddAttributeError(p.AtName("retry_delay"), "Local Port Forwarding Error", fmt.Sprintf("Invalid retry delay for %s: %s", p, err))
+			return diags
+		}
+		conf.RetryDelay = retryDelay
+	}
+
+	if !localPortForwarding.RetryAttempts.IsNull() {
+		conf.RetryAttempts = localPortForwarding.RetryAttempts.ValueInt32()
+	}
+
+	listener, err := portforward.New(ctx, tunnelInfo.conn, conf)
+	if err != nil {
+		diags.AddAttributeError(p, "Port Forwarding Error", fmt.Sprintf("Unable to create port forwarding for %s, got error: %s", p, err))
+		return diags
+	}
+	tunnelInfo.listeners = append(tunnelInfo.listeners, listener)
+
+	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		diags.AddAttributeError(p, "Port Forwarding Error", fmt.Sprintf("Listener address for %s is not a TCP address", p))
+		return diags
+	}
+
+	tflog.Info(ctx, "Port forwarding created", map[string]interface{}{
+		"forwarding": p.String(),
+		"local_port": tcpAddr.Port,
+	})
+
+	localPortForwarding.LocalPort = basetypes.NewInt32Value(int32(tcpAddr.Port))
+
+	return diags
 }
 
 func (r *ConnectionEphemeralResource) closeByConnectionID(id string) diag.Diagnostics {
