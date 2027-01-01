@@ -7,6 +7,7 @@ connecting to database servers (e.g. AWS RDS) running inside a private network (
 
 * Automatic forward port assignments
 * Configurable retries
+* Public key and keyboard-interactive (password, MFA token) authentication
 
 ## Next steps
 

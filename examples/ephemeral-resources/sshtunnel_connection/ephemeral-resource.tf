@@ -27,3 +27,23 @@ provider "postgresql" {
 
   # ...
 }
+
+# Connect through a jump server that asks for an MFA token after the public key was accepted.
+ephemeral "sshtunnel_connection" "internal_db_mfa" {
+  host = "ssh.jump.server"
+  port = 2222
+  user = "jump"
+
+  auth = {
+    private_key = file("jump.key")
+    keyboard_interactive = [{
+      prompt   = "Token:"
+      response = var.mfa_token
+    }]
+  }
+
+  local_port_forwardings = [{
+    remote_host = "db.server"
+    remote_port = 5432
+  }]
+}
