@@ -15,6 +15,7 @@ connecting to database servers (e.g. AWS RDS) running inside a private network (
 
 * [Usage](https://registry.terraform.io/providers/johanneswuerbach/sshtunnel/latest)
 * [Documentation](https://registry.terraform.io/providers/johanneswuerbach/sshtunnel/latest/docs)
+* [Guide: Manage a private RDS database through a bastion host](https://registry.terraform.io/providers/johanneswuerbach/sshtunnel/latest/docs/guides/private-rds)
 
 ## Requirements
 
