@@ -2,7 +2,6 @@ package provider
 
 import (
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -11,12 +10,8 @@ import (
 func TestAccEphemeralConnection(t *testing.T) {
 	sshHost := "localhost"
 	sshPort := 23333
-	key, err := os.ReadFile("../../testing/test-key")
-	if err != nil {
-		t.Fatalf("Error reading test-key: %s", err)
-	}
 	sshUser := "terraform"
-	sshPrivateKey := string(key)
+	sshPrivateKey := testAccPrivateKey(t)
 
 	remoteHost := "postgresbehindsshtunnel"
 	remotePort := 5432
@@ -63,12 +58,8 @@ resource "echo" "test" {}
 func TestAccEphemeralConnection_RandomPort(t *testing.T) {
 	sshHost := "localhost"
 	sshPort := 23333
-	key, err := os.ReadFile("../../testing/test-key")
-	if err != nil {
-		t.Fatalf("Error reading test-key: %s", err)
-	}
 	sshUser := "terraform"
-	sshPrivateKey := string(key)
+	sshPrivateKey := testAccPrivateKey(t)
 
 	remoteHost := "postgresbehindsshtunnel"
 	remotePort := 5432
@@ -119,12 +110,8 @@ resource "echo" "test" {}
 func TestAccEphemeralConnection_Invalid(t *testing.T) {
 	sshHost := "localhost"
 	sshPort := 23333
-	key, err := os.ReadFile("../../testing/test-key")
-	if err != nil {
-		t.Fatalf("Error reading test-key: %s", err)
-	}
 	sshUser := "terraform"
-	sshPrivateKey := string(key)
+	sshPrivateKey := testAccPrivateKey(t)
 
 	remoteHost := "postgresbehindsshtunnel"
 	remotePort := 15432
